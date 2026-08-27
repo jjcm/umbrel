@@ -3,13 +3,15 @@ import process from 'node:process'
 import {promisify} from 'node:util'
 import {fileURLToPath} from 'node:url'
 import {dirname, join} from 'node:path'
-import {createGzip} from 'node:zlib'
+import zlib, {createGzip} from 'node:zlib'
 import {pipeline} from 'node:stream/promises'
 
 import {$} from 'execa'
 import express from 'express'
 import cookieParser from 'cookie-parser'
 import helmet from 'helmet'
+import fse from 'fs-extra'
+import mime from 'mime-types'
 
 import {WebSocketServer} from 'ws'
 import {createProxyMiddleware} from 'http-proxy-middleware'
@@ -279,6 +281,35 @@ class Server {
 			const currentDirname = dirname(currentFilename)
 			const uiPath = join(currentDirname, '../../../ui')
 
+			// Serve precompressed .br/.gz siblings generated at build time so large
+			// text assets (JS/CSS/HTML) transfer compressed without runtime CPU cost.
+			const precompressedEncodings = [
+				{extension: '.br', encoding: 'br'},
+				{extension: '.gz', encoding: 'gzip'},
+			]
+			this.app.use((request, response, next) => {
+				if (request.method !== 'GET' && request.method !== 'HEAD') return next()
+				const acceptEncoding = String(request.headers['accept-encoding'] ?? '')
+				// Resolve the file the URL maps to. The HTML document is skipped here
+				// because it is served below with boot data injected at request time.
+				const urlPath = request.path
+				if (urlPath.endsWith('/') || urlPath.endsWith('index.html')) return next()
+				// Guard against path traversal before touching the filesystem
+				const filePath = join(uiPath, urlPath)
+				if (!filePath.startsWith(uiPath)) return next()
+				for (const {extension, encoding} of precompressedEncodings) {
+					if (!acceptEncoding.includes(encoding)) continue
+					if (!fse.existsSync(`${filePath}${extension}`)) continue
+					const contentType = mime.lookup(filePath)
+					request.url = `${urlPath}${extension}`
+					response.set('Content-Encoding', encoding)
+					response.set('Vary', 'Accept-Encoding')
+					if (contentType) response.set('Content-Type', mime.contentType(contentType) as string)
+					break
+				}
+				next()
+			})
+
 			// Built assets include a hash of the contents in the filename and
 			// wallpapers do not ever change, so we can cache these aggressively
 			const cacheAggressively: express.RequestHandler = (_, response, next) => {
@@ -292,12 +323,87 @@ class Server {
 			// Other files without a hash in their filename should revalidate based on
 			// ETag and Last-Modified instead to force the browser to automatically
 			// refresh their contents after an OTA update for example.
-			const staticOptions = {cacheControl: true, etag: true, lastModified: true, maxAge: 0}
-			this.app.use('/', express.static(uiPath, staticOptions))
+			// The HTML document gets a short freshness window so repeat visits skip
+			// the revalidation round trip while still picking up updates quickly.
+			const htmlMaxAgeInSeconds = 60
+			const staticOptions = {
+				cacheControl: true,
+				etag: true,
+				lastModified: true,
+				maxAge: 0,
+				setHeaders: (response: express.Response, path: string) => {
+					if (/\.html(\.(br|gz))?$/.test(path)) {
+						response.set('Cache-Control', `public, max-age=${htmlMaxAgeInSeconds}`)
+					}
+				},
+			}
+			this.app.use('/', express.static(uiPath, {...staticOptions, index: false}))
 
-			// SPA fallback: serve index.html for all unmatched routes
-			this.app.get('*', (request, response) => {
-				response.sendFile(join(uiPath, 'index.html'), staticOptions)
+			// Boot-critical data the UI needs before it can render anything.
+			// Embedding it in the document lets the client skip the serial API
+			// round trips that otherwise gate first render. All of this data is
+			// served by public tRPC procedures, so embedding it leaks nothing.
+			const getBootData = async () => {
+				const bootData: Record<string, unknown> = {}
+				const withTimeout = async <T>(promise: Promise<T>) => {
+					let timeout: NodeJS.Timeout | undefined
+					const result = await Promise.race([
+						promise,
+						new Promise<never>((_, reject) => (timeout = setTimeout(() => reject(new Error('timeout')), 250))),
+					]).finally(() => clearTimeout(timeout))
+					return result
+				}
+				await Promise.all([
+					withTimeout(this.umbreld.user.exists()).then(
+						(userExists) => (bootData.userExists = userExists),
+						() => {},
+					),
+					withTimeout(this.umbreld.user.get()).then(
+						(user) => {
+							bootData.language = user?.language ?? null
+							if (user?.wallpaper) bootData.wallpaper = user.wallpaper
+						},
+						() => {},
+					),
+					withTimeout(this.umbreld.hardware.raid.checkRaidMountFailure()).then(
+						(raidMountFailure) => (bootData.raidMountFailure = raidMountFailure),
+						() => {},
+					),
+				])
+				return bootData
+			}
+
+			// SPA fallback: serve index.html (with boot data injected) for all unmatched routes
+			// The template is cached but revalidated by mtime so a UI update on disk is picked up.
+			let indexHtmlTemplate: {contents: string; modified: number} | undefined
+			this.app.get('*', async (request, response) => {
+				const indexHtmlPath = join(uiPath, 'index.html')
+				const {mtimeMs} = await fse.stat(indexHtmlPath)
+				if (indexHtmlTemplate?.modified !== mtimeMs) {
+					indexHtmlTemplate = {contents: await fse.readFile(indexHtmlPath, 'utf8'), modified: mtimeMs}
+				}
+				const bootData = await getBootData().catch(() => ({}))
+				// Escape '<' so user-controlled values cannot close the script tag
+				const bootDataJson = JSON.stringify(bootData).replace(/</g, '\\u003c')
+				const html = indexHtmlTemplate.contents.replace(
+					'</head>',
+					`<script id="umbrel-boot-data" type="application/json">${bootDataJson}</script></head>`,
+				)
+				response.set('Cache-Control', `public, max-age=${htmlMaxAgeInSeconds}`)
+				response.set('Vary', 'Accept-Encoding')
+				response.type('html')
+				const acceptEncoding = String(request.headers['accept-encoding'] ?? '')
+				if (acceptEncoding.includes('br')) {
+					response.set('Content-Encoding', 'br')
+					return response.send(
+						zlib.brotliCompressSync(html, {params: {[zlib.constants.BROTLI_PARAM_QUALITY]: 5}}),
+					)
+				}
+				if (acceptEncoding.includes('gzip')) {
+					response.set('Content-Encoding', 'gzip')
+					return response.send(zlib.gzipSync(html))
+				}
+				response.send(html)
 			})
 		}
 

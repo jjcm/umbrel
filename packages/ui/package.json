@@ -8,7 +8,7 @@
 	},
 	"scripts": {
 		"dev": "vite --port 3000",
-		"build": "vite build",
+		"build": "node ./scripts/subset-inter.mjs && vite build && node ./scripts/precompress.mjs dist",
 		"app-auth:dev": "vite --config app-auth/vite.config.js --port 2001",
 		"app-auth:build": "vite build --config app-auth/vite.config.js && mv dist-app-auth/app-auth/index.html dist-app-auth/index.html",
 		"app-auth:start": "serve -p 2003 dist-app-auth",
@@ -20,7 +20,7 @@
 		"tsc": "tsc --noEmit",
 		"size": "vite-bundle-visualizer",
 		"copy-tabler-icons": "mkdir -p public/generated-tabler-icons && cp -r ./node_modules/@tabler/icons/icons/. ./public/generated-tabler-icons",
-		"postinstall": "npm run copy-tabler-icons"
+		"postinstall": "npm run copy-tabler-icons && node ./scripts/subset-inter.mjs"
 	},
 	"dependencies": {
 		"@codemirror/lang-css": "^6.3.1",
@@ -140,6 +140,7 @@
 		"prettier-plugin-css-order": "2.2.0",
 		"prettier-plugin-tailwindcss": "^0.7.2",
 		"serve": "14.2.5",
+		"subset-font": "^2.5.0",
 		"tailwindcss": "^4.1.18",
 		"ts-plugin-sort-import-suggestions": "^1.0.4",
 		"typescript": "^5.8.3",

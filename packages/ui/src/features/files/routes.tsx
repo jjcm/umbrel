@@ -1,14 +1,24 @@
 import {lazy} from 'react'
 import {Navigate, RouteObject} from 'react-router-dom'
 
-import {AppsListing} from '@/features/files/components/listing/apps-listing'
-import {DirectoryListing} from '@/features/files/components/listing/directory-listing'
-import {RecentsListing} from '@/features/files/components/listing/recents-listing'
-import {SearchListing} from '@/features/files/components/listing/search-listing'
-import {TrashListing} from '@/features/files/components/listing/trash-listing'
 import {BASE_ROUTE_PATH, HOME_PATH} from '@/features/files/constants'
 
 const Files = lazy(() => import('@/features/files'))
+const AppsListing = lazy(() =>
+	import('@/features/files/components/listing/apps-listing').then((m) => ({default: m.AppsListing})),
+)
+const DirectoryListing = lazy(() =>
+	import('@/features/files/components/listing/directory-listing').then((m) => ({default: m.DirectoryListing})),
+)
+const RecentsListing = lazy(() =>
+	import('@/features/files/components/listing/recents-listing').then((m) => ({default: m.RecentsListing})),
+)
+const SearchListing = lazy(() =>
+	import('@/features/files/components/listing/search-listing').then((m) => ({default: m.SearchListing})),
+)
+const TrashListing = lazy(() =>
+	import('@/features/files/components/listing/trash-listing').then((m) => ({default: m.TrashListing})),
+)
 
 export const filesRoutes: RouteObject[] = [
 	{
