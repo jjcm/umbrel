@@ -39,24 +39,9 @@ export default defineConfig({
 		rollupOptions: {
 			output: {
 				minifyInternalExports: true,
-				manualChunks: {
-					// remeda: ['remeda'],
-					// motion: ['framer-motion'],
-					// bignumber: ['bignumber.js'],
-					// other: ['react-helmet-async', 'react-error-boundary'],
-					// toaster: ['sonner'],
-					react: ['react', 'react-dom'],
-					i18n: ['i18next', 'react-i18next', 'i18next-browser-languagedetector', 'i18next-http-backend'],
-					fetch: ['@tanstack/react-query', '@trpc/react-query', '@trpc/client'],
-					css: ['tailwind-merge', 'clsx'],
-					reactRouter: ['react-router-dom'],
-					dev: ['@tanstack/react-query-devtools', 'react-json-tree'],
-					// sorter: ['match-sorter'],
-					// icons: ['react-icons', 'lucide-react'],
-					// qr: ['react-qr-code'],
-					// pin: ['rci'],
-					colorThief: ['colorthief'],
-				},
+				// Boot-time libraries are deliberately not split into separate chunks:
+				// they are all needed before first render, and fewer requests on the
+				// critical path load faster over HTTP/1.1.
 			},
 		},
 	},
