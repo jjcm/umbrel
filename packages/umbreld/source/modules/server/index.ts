@@ -321,12 +321,30 @@ class Server {
 			// Other files without a hash in their filename should revalidate based on
 			// ETag and Last-Modified instead to force the browser to automatically
 			// refresh their contents after an OTA update for example.
-			const staticOptions = {cacheControl: true, etag: true, lastModified: true, maxAge: 0}
+			// The HTML document gets a short freshness window so repeat visits skip
+			// the revalidation round trip while still picking up updates quickly.
+			const htmlMaxAgeInSeconds = 60
+			const staticOptions = {
+				cacheControl: true,
+				etag: true,
+				lastModified: true,
+				maxAge: 0,
+				setHeaders: (response: express.Response, path: string) => {
+					if (/\.html(\.(br|gz))?$/.test(path)) {
+						response.set('Cache-Control', `public, max-age=${htmlMaxAgeInSeconds}`)
+					}
+				},
+			}
 			this.app.use('/', express.static(uiPath, staticOptions))
 
 			// SPA fallback: serve index.html for all unmatched routes
 			this.app.get('*', (request, response) => {
-				response.sendFile(join(uiPath, 'index.html'), staticOptions)
+				response.sendFile(join(uiPath, 'index.html'), {
+					cacheControl: true,
+					etag: true,
+					lastModified: true,
+					maxAge: htmlMaxAgeInSeconds * 1000,
+				})
 			})
 		}
 
