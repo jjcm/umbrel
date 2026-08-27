@@ -10,6 +10,8 @@ import {$} from 'execa'
 import express from 'express'
 import cookieParser from 'cookie-parser'
 import helmet from 'helmet'
+import fse from 'fs-extra'
+import mime from 'mime-types'
 
 import {WebSocketServer} from 'ws'
 import {createProxyMiddleware} from 'http-proxy-middleware'
@@ -278,6 +280,33 @@ class Server {
 			const currentFilename = fileURLToPath(import.meta.url)
 			const currentDirname = dirname(currentFilename)
 			const uiPath = join(currentDirname, '../../../ui')
+
+			// Serve precompressed .br/.gz siblings generated at build time so large
+			// text assets (JS/CSS/HTML) transfer compressed without runtime CPU cost.
+			const precompressedEncodings = [
+				{extension: '.br', encoding: 'br'},
+				{extension: '.gz', encoding: 'gzip'},
+			]
+			this.app.use((request, response, next) => {
+				if (request.method !== 'GET' && request.method !== 'HEAD') return next()
+				const acceptEncoding = String(request.headers['accept-encoding'] ?? '')
+				// Resolve the file the URL maps to ('/' serves the SPA index)
+				const urlPath = request.path.endsWith('/') ? `${request.path}index.html` : request.path
+				// Guard against path traversal before touching the filesystem
+				const filePath = join(uiPath, urlPath)
+				if (!filePath.startsWith(uiPath)) return next()
+				for (const {extension, encoding} of precompressedEncodings) {
+					if (!acceptEncoding.includes(encoding)) continue
+					if (!fse.existsSync(`${filePath}${extension}`)) continue
+					const contentType = mime.lookup(filePath)
+					request.url = `${urlPath}${extension}`
+					response.set('Content-Encoding', encoding)
+					response.set('Vary', 'Accept-Encoding')
+					if (contentType) response.set('Content-Type', mime.contentType(contentType) as string)
+					break
+				}
+				next()
+			})
 
 			// Built assets include a hash of the contents in the filename and
 			// wallpapers do not ever change, so we can cache these aggressively
