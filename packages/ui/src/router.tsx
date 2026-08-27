@@ -29,7 +29,10 @@ const Discover = React.lazy(() => import('./routes/app-store/discover'))
 const CommunityAppStoreHome = React.lazy(() => import('./routes/community-app-store'))
 const CommunityAppPage = React.lazy(() => import('./routes/community-app-store/app-page'))
 const EditWidgetsPage = React.lazy(() => import('./routes/edit-widgets'))
-const Login = React.lazy(() => import('./routes/login'))
+// The login route ships with the entry bundle: it is the default route for
+// signed-out visits, and loading it lazily would add a round trip right when
+// the page is about to paint.
+import Login from './routes/login'
 const OnboardingStart = React.lazy(() => import('./routes/onboarding'))
 const CreateAccount = React.lazy(() => import('./routes/onboarding/create-account'))
 const AccountCreated = React.lazy(() => import('./routes/onboarding/account-created'))

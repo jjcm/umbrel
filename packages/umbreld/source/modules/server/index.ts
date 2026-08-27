@@ -374,13 +374,18 @@ class Server {
 			}
 
 			// SPA fallback: serve index.html (with boot data injected) for all unmatched routes
-			let indexHtmlTemplate: string | undefined
+			// The template is cached but revalidated by mtime so a UI update on disk is picked up.
+			let indexHtmlTemplate: {contents: string; modified: number} | undefined
 			this.app.get('*', async (request, response) => {
-				indexHtmlTemplate ??= await fse.readFile(join(uiPath, 'index.html'), 'utf8')
+				const indexHtmlPath = join(uiPath, 'index.html')
+				const {mtimeMs} = await fse.stat(indexHtmlPath)
+				if (indexHtmlTemplate?.modified !== mtimeMs) {
+					indexHtmlTemplate = {contents: await fse.readFile(indexHtmlPath, 'utf8'), modified: mtimeMs}
+				}
 				const bootData = await getBootData().catch(() => ({}))
 				// Escape '<' so user-controlled values cannot close the script tag
 				const bootDataJson = JSON.stringify(bootData).replace(/</g, '\\u003c')
-				const html = indexHtmlTemplate.replace(
+				const html = indexHtmlTemplate.contents.replace(
 					'</head>',
 					`<script id="umbrel-boot-data" type="application/json">${bootDataJson}</script></head>`,
 				)
