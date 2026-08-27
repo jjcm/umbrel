@@ -3,7 +3,7 @@ import process from 'node:process'
 import {promisify} from 'node:util'
 import {fileURLToPath} from 'node:url'
 import {dirname, join} from 'node:path'
-import {createGzip} from 'node:zlib'
+import zlib, {createGzip} from 'node:zlib'
 import {pipeline} from 'node:stream/promises'
 
 import {$} from 'execa'
@@ -290,8 +290,10 @@ class Server {
 			this.app.use((request, response, next) => {
 				if (request.method !== 'GET' && request.method !== 'HEAD') return next()
 				const acceptEncoding = String(request.headers['accept-encoding'] ?? '')
-				// Resolve the file the URL maps to ('/' serves the SPA index)
-				const urlPath = request.path.endsWith('/') ? `${request.path}index.html` : request.path
+				// Resolve the file the URL maps to. The HTML document is skipped here
+				// because it is served below with boot data injected at request time.
+				const urlPath = request.path
+				if (urlPath.endsWith('/') || urlPath.endsWith('index.html')) return next()
 				// Guard against path traversal before touching the filesystem
 				const filePath = join(uiPath, urlPath)
 				if (!filePath.startsWith(uiPath)) return next()
@@ -335,16 +337,68 @@ class Server {
 					}
 				},
 			}
-			this.app.use('/', express.static(uiPath, staticOptions))
+			this.app.use('/', express.static(uiPath, {...staticOptions, index: false}))
 
-			// SPA fallback: serve index.html for all unmatched routes
-			this.app.get('*', (request, response) => {
-				response.sendFile(join(uiPath, 'index.html'), {
-					cacheControl: true,
-					etag: true,
-					lastModified: true,
-					maxAge: htmlMaxAgeInSeconds * 1000,
-				})
+			// Boot-critical data the UI needs before it can render anything.
+			// Embedding it in the document lets the client skip the serial API
+			// round trips that otherwise gate first render. All of this data is
+			// served by public tRPC procedures, so embedding it leaks nothing.
+			const getBootData = async () => {
+				const bootData: Record<string, unknown> = {}
+				const withTimeout = async <T>(promise: Promise<T>) => {
+					let timeout: NodeJS.Timeout | undefined
+					const result = await Promise.race([
+						promise,
+						new Promise<never>((_, reject) => (timeout = setTimeout(() => reject(new Error('timeout')), 250))),
+					]).finally(() => clearTimeout(timeout))
+					return result
+				}
+				await Promise.all([
+					withTimeout(this.umbreld.user.exists()).then(
+						(userExists) => (bootData.userExists = userExists),
+						() => {},
+					),
+					withTimeout(this.umbreld.user.get()).then(
+						(user) => {
+							bootData.language = user?.language ?? null
+							if (user?.wallpaper) bootData.wallpaper = user.wallpaper
+						},
+						() => {},
+					),
+					withTimeout(this.umbreld.hardware.raid.checkRaidMountFailure()).then(
+						(raidMountFailure) => (bootData.raidMountFailure = raidMountFailure),
+						() => {},
+					),
+				])
+				return bootData
+			}
+
+			// SPA fallback: serve index.html (with boot data injected) for all unmatched routes
+			let indexHtmlTemplate: string | undefined
+			this.app.get('*', async (request, response) => {
+				indexHtmlTemplate ??= await fse.readFile(join(uiPath, 'index.html'), 'utf8')
+				const bootData = await getBootData().catch(() => ({}))
+				// Escape '<' so user-controlled values cannot close the script tag
+				const bootDataJson = JSON.stringify(bootData).replace(/</g, '\\u003c')
+				const html = indexHtmlTemplate.replace(
+					'</head>',
+					`<script id="umbrel-boot-data" type="application/json">${bootDataJson}</script></head>`,
+				)
+				response.set('Cache-Control', `public, max-age=${htmlMaxAgeInSeconds}`)
+				response.set('Vary', 'Accept-Encoding')
+				response.type('html')
+				const acceptEncoding = String(request.headers['accept-encoding'] ?? '')
+				if (acceptEncoding.includes('br')) {
+					response.set('Content-Encoding', 'br')
+					return response.send(
+						zlib.brotliCompressSync(html, {params: {[zlib.constants.BROTLI_PARAM_QUALITY]: 5}}),
+					)
+				}
+				if (acceptEncoding.includes('gzip')) {
+					response.set('Content-Encoding', 'gzip')
+					return response.send(zlib.gzipSync(html))
+				}
+				response.send(html)
 			})
 		}
 
