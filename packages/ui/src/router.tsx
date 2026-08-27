@@ -4,32 +4,25 @@
 // - features/ may colocate their own route definitions (e.g., files/routes.tsx) when they own an entire route subtree
 
 import React, {Suspense} from 'react'
-import {createBrowserRouter, Outlet} from 'react-router-dom'
+import {createBrowserRouter} from 'react-router-dom'
 
-import {CmdkMenu, CmdkProvider} from '@/components/cmdk'
 import {ErrorBoundaryCardFallback} from '@/components/ui/error-boundary-card-fallback'
 import {filesRoutes} from '@/features/files/routes'
-import {DesktopContextMenu} from '@/modules/desktop/desktop-context-menu'
 
 import {ErrorBoundaryPageFallback} from './components/ui/error-boundary-page-fallback'
-import {AppStoreLayout} from './layouts/app-store'
 import {BareLayout} from './layouts/bare/bare'
 import {OnboardingLayout} from './layouts/bare/onboarding'
-import {Desktop} from './layouts/desktop'
-import {SheetLayout} from './layouts/sheet'
 import {EnsureLoggedIn, EnsureLoggedOut} from './modules/auth/ensure-logged-in'
 import {EnsureNoRaidMountFailure} from './modules/auth/ensure-no-raid-mount-failure'
 import {EnsureProDevice} from './modules/auth/ensure-pro-device'
 import {EnsureUserDoesntExist, EnsureUserExists} from './modules/auth/ensure-user-exists'
-import {Dock, DockBottomPositioner} from './modules/desktop/dock'
-import {FloatingIslandContainer} from './modules/floating-island/container'
-import {AppsProvider} from './providers/apps'
 import {AvailableAppsProvider} from './providers/available-apps'
-import {Wallpaper} from './providers/wallpaper'
 import {NotFound} from './routes/not-found'
-import {Notifications} from './routes/notifications'
-import {Settings} from './routes/settings'
 
+const DesktopRoot = React.lazy(() => import('./layouts/desktop-root'))
+const AppStoreLayout = React.lazy(() => import('./layouts/app-store').then((m) => ({default: m.AppStoreLayout})))
+const SheetLayout = React.lazy(() => import('./layouts/sheet').then((m) => ({default: m.SheetLayout})))
+const Settings = React.lazy(() => import('./routes/settings').then((m) => ({default: m.Settings})))
 const AppPage = React.lazy(() => import('./routes/app-store/app-page'))
 const CategoryPage = React.lazy(() => import('./routes/app-store/category-page'))
 const Discover = React.lazy(() => import('./routes/app-store/discover'))
@@ -55,26 +48,12 @@ export const router = createBrowserRouter([
 		element: (
 			<EnsureNoRaidMountFailure>
 				<EnsureLoggedIn>
-					<Wallpaper />
-					{/* Get any notifications from umbreld and render them as alert dialogs */}
-					<Notifications />
-					<AvailableAppsProvider>
-						<AppsProvider>
-							<CmdkProvider>
-								<DesktopContextMenu>
-									<Desktop />
-								</DesktopContextMenu>
-								<CmdkMenu />
-							</CmdkProvider>
-							<Suspense>
-								<Outlet />
-							</Suspense>
-							<FloatingIslandContainer />
-							<DockBottomPositioner>
-								<Dock />
-							</DockBottomPositioner>
-						</AppsProvider>
-					</AvailableAppsProvider>
+					{/* The desktop bundle is lazy so public routes (login, onboarding)
+					don't download it; the auth guards above stay in the entry bundle so
+					logged-out visits redirect without fetching the desktop chunk. */}
+					<Suspense>
+						<DesktopRoot />
+					</Suspense>
 				</EnsureLoggedIn>
 			</EnsureNoRaidMountFailure>
 		),
